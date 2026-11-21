@@ -86,8 +86,7 @@ class TestC8QKHadamardNPU(unittest.TestCase):
     def make_case(self, sliding):
         torch.manual_seed(20261122)
         if sliding:
-            with patch.object(self.helpers.AscendC8MXFPAttentionBackendImpl, "c8_qk_rotation", "hadamard"):
-                case = self.swa_fixture.make_case(6, 300, kv_len=513)
+            case = self.swa_fixture.make_case(6, 300, kv_len=513)
         else:
             # The independent P448 reference below models one softmax block.
             case = self.full_fixture.make_case(6, kv_heads=2, kv_len=128)
@@ -97,10 +96,11 @@ class TestC8QKHadamardNPU(unittest.TestCase):
             case.layer.v_cache_scale_float_reciprocal = case.channel_scale.reciprocal().flatten().bfloat16()
             case.impl.qfa_v_descale.fill_(1)
             case.impl.qfa_v_output_scale = case.channel_scale
-        case.impl.c8_qk_rotation = "hadamard"
+        case.impl.c8_qk_rotation = "none" if sliding else "hadamard"
         case.layer.sink_key = (torch.randn(2, 128, device="npu") / 8).bfloat16()
         original_sink = case.layer.sink_key.clone()
-        case.layer._c8_rotated_sink_key = self.rotate(case.layer.sink_key, output_dtype=torch.float32)
+        if not sliding:
+            case.layer._c8_rotated_sink_key = self.rotate(case.layer.sink_key, output_dtype=torch.float32)
         torch.testing.assert_close(case.layer.sink_key, original_sink, rtol=0, atol=0)
         if not sliding:
             self.full_fixture.run_case(case)
@@ -109,10 +109,12 @@ class TestC8QKHadamardNPU(unittest.TestCase):
     def golden(self, case, sliding):
         # Check FHT independently first. The attention golden then uses actual
         # quantizer codes/scales, isolating native QFA/P448 from FHT rounding.
-        q_rot, k_rot = self.rotate(case.query), self.rotate(case.key)
-        for actual, original in ((q_rot, case.query), (k_rot, case.key)):
-            expected = (original.cpu().double() @ self.h128).bfloat16().float()
-            torch.testing.assert_close(actual.cpu().float(), expected, rtol=0.008, atol=2e-5)
+        q_rot, k_rot = case.query, case.key
+        if not sliding:
+            q_rot, k_rot = self.rotate(case.query), self.rotate(case.key)
+            for actual, original in ((q_rot, case.query), (k_rot, case.key)):
+                expected = (original.cpu().double() @ self.h128).bfloat16().float()
+                torch.testing.assert_close(actual.cpu().float(), expected, rtol=0.008, atol=2e-5)
         if sliding:
             q8, qs = torch_npu.npu_dynamic_mx_quant(q_rot, dst_type=torch.float8_e4m3fn)
             k8, ks = torch_npu.npu_dynamic_mx_quant(k_rot, dst_type=torch.float8_e4m3fn)
@@ -147,7 +149,8 @@ class TestC8QKHadamardNPU(unittest.TestCase):
         lse = scores.logsumexp(-1)
         expected = torch.einsum("hts,shd->thd", scores.softmax(-1), vhat[:used].repeat_interleave(group, 1))
         sink_q = q_rot.cpu().double() if sliding else qhat
-        sink = case.layer._c8_rotated_sink_key.cpu().double().repeat_interleave(group, 0)
+        sink = case.layer.sink_key if sliding else case.layer._c8_rotated_sink_key
+        sink = sink.cpu().double().repeat_interleave(group, 0)
         sink_logits = (sink_q * sink[None]).sum(-1) * case.impl.scale
         expected *= torch.sigmoid(lse.t() - sink_logits)[..., None]
         ideal = expected

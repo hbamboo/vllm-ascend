@@ -79,6 +79,9 @@ class AscendC8MXFPKVCacheAttentionMethod(AscendAttentionScheme):
 
             config = get_ascend_config()
             rotation = getattr(config, "c8_qk_rotation", "none")
+            # Keep SWA in its original MXFP8 basis, including its learned sink.
+            if getattr(layer, "sliding_window", None) is not None:
+                rotation = "none"
             if rotation == "hadamard" and layer.head_size != 128:
                 raise ValueError("c8_qk_rotation=hadamard requires Q/K head dimension 128.")
             self.q_quant_mode = config.c8_q_quant_mode

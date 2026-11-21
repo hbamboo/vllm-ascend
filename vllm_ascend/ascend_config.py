@@ -591,7 +591,8 @@ class AscendConfig:
     c8_k_quant_mode: Literal["per_token_group", "per_token", "per_token_head"] = "per_token_group"
     # FP32 QFA modes: per_token pairs with dynamic V; per_token_head with static V.
     c8_q_quant_mode: Literal["per_token_group", "per_token", "per_token_head"] = "per_token_group"
-    # Fixed orthogonal post-RoPE rotation before C8 Q/K quantization; V is unchanged.
+    # Fixed post-RoPE rotation before full-attention C8 Q/K quantization.
+    # SWA bypasses rotation; V is unchanged.
     c8_qk_rotation: Literal["none", "hadamard"] = "none"
     # Dynamic per-token V selects FIA; dynamic per-head V selects QFA mode 6.
     c8_v_quant_mode: Literal["per_channel", "per_token", "per_head"] = "per_channel"

@@ -49,6 +49,75 @@ class ShapeTensor:
 
 
 class TestC8QKHadamard(unittest.TestCase):
+    def test_rotation_applies_to_full_attention_and_its_sink_only(self):
+        class OriginalImpl:
+            pass
+
+        class C8Impl:
+            pass
+
+        config = SimpleNamespace(
+            c8_qk_rotation="hadamard",
+            c8_q_quant_mode="per_token_head",
+            c8_k_quant_mode="per_token_head",
+            c8_v_quant_mode="per_channel",
+        )
+        torch_stub = SimpleNamespace(
+            float8_e4m3fn="fp8",
+            uint8="uint8",
+            float32="fp32",
+            full=MagicMock(),
+            nn=SimpleNamespace(Parameter=lambda *args, **kwargs: SimpleNamespace()),
+        )
+        create = load_method(
+            "vllm_ascend/quantization/methods/kv_cache/mxfp_c8.py",
+            "AscendC8MXFPKVCacheAttentionMethod",
+            "create_weights",
+            {"torch": torch_stub, "get_ascend_config": lambda: config, "_quant_weight_loader": object()},
+        )
+        load = load_method(
+            "vllm_ascend/quantization/methods/kv_cache/mxfp_c8.py",
+            "AscendC8MXFPKVCacheAttentionMethod",
+            "process_weights_after_loading",
+            {"torch": torch_stub},
+            first_if_only=True,
+        )
+        backend = SimpleNamespace(
+            MXFP_MAX_QUANT_BLOCK_SIZE=1024,
+            AscendC8MXFPAttentionBackend=object(),
+            AscendC8QFAFP8AttentionBackend=object(),
+            AscendC8MXFPAttentionBackendImpl=C8Impl,
+        )
+        for window, rotation, quant_mode in ((None, "hadamard", "per_token_head"), (512, "none", "per_token_group")):
+            with self.subTest(sliding_window=window):
+                layer = SimpleNamespace(
+                    impl=OriginalImpl(),
+                    sliding_window=window,
+                    head_size=128,
+                    head_size_v=128,
+                    num_kv_heads=1,
+                    sink_key=object(),
+                    register_parameter=MagicMock(),
+                    register_buffer=MagicMock(),
+                )
+                method = SimpleNamespace()
+                transform = MagicMock(return_value=object())
+                with patch.dict(
+                    sys.modules,
+                    {
+                        "vllm_ascend.attention.attention_c8_mxfp": backend,
+                        "vllm_ascend.ops.triton.qk_hadamard": SimpleNamespace(hadamard128=transform),
+                    },
+                ):
+                    create(method, layer)
+                    load(method, layer)
+                self.assertEqual(layer.impl.c8_qk_rotation, rotation)
+                self.assertEqual(layer.impl.q_quant_mode, quant_mode)
+                self.assertEqual(layer.impl.k_quant_mode, quant_mode)
+                self.assertEqual(layer.impl.v_quant_mode, "per_channel")
+                self.assertEqual(transform.call_count, int(window is None))
+                self.assertEqual(layer.register_buffer.call_count, int(window is None))
+
     @unittest.skipIf(sys.version_info < (3, 10), "Production config_utils requires Python 3.10+")
     def test_existing_pydantic_entry_rejects_invalid_rotation(self):
         root = next(p for p in Path(__file__).resolve().parents if (p / "vllm_ascend").is_dir())
