@@ -31,7 +31,7 @@ from vllm_ascend.ops.fused_moe.dataclass.moe_mlp import MoEMlpComputeInput
 from vllm_ascend.ops.fused_moe.moe_utils import cumsum_group_list, maybe_normalize_mxfp_scale_layout
 from vllm_ascend.ops.fused_moe.routed_experts import AscendRoutedExperts  # noqa: F401
 from vllm_ascend.quantization.nz import fp4_packed_nz
-from vllm_ascend.utils import ACL_FORMAT_FRACTAL_NZ, COMPRESSED_TENSORS_METHOD, dispose_tensor
+from vllm_ascend.utils import ACL_FORMAT_FRACTAL_NZ, COMPRESSED_TENSORS_METHOD, FP8_METHOD, dispose_tensor
 
 from ..base import (
     AscendLinearScheme,
@@ -477,3 +477,33 @@ class AscendW4A4MXFP4DynamicFusedMoEMethod(AscendMoEScheme):
             x_dtype=torch_npu.float4_e2m1fn_x2,
             weight_dtype=torch_npu.float4_e2m1fn_x2,
         )[0]
+
+
+@register_scheme(FP8_METHOD, "ds_w4a4_moe")
+class AscendW4A4MXFPDSDynamicFusedMoEMethod(AscendW4A4MXFP4DynamicFusedMoEMethod):
+    """FusedMoe method for DeepSeek V4/V4.1 MXFP4 weights with MXFP4 dynamic activations (W4A4MXFP)."""
+
+    model_dtype = None
+    quant_type: QuantType = QuantType.W4A4MXFP
+
+    def get_dynamic_quant_param(
+        self,
+        num_experts: int,
+        intermediate_size_per_partition: int,
+        hidden_sizes: int,
+        params_dtype: torch.dtype,
+    ) -> dict[str, Any]:
+        param_dict = {}
+        param_dict["w13_weight_scale"] = torch.empty(
+            num_experts,
+            2 * intermediate_size_per_partition,
+            hidden_sizes // self.group_size,
+            dtype=torch.float8_e8m0fnu,
+        )
+        param_dict["w2_weight_scale"] = torch.empty(
+            num_experts,
+            hidden_sizes,
+            intermediate_size_per_partition // self.group_size,
+            dtype=torch.float8_e8m0fnu,
+        )
+        return param_dict

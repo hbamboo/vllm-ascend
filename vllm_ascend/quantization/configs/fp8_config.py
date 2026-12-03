@@ -1,3 +1,4 @@
+import os
 from typing import Optional
 
 import torch
@@ -216,8 +217,12 @@ class AscendDeepseekV4FP8Config(DeepseekV4FP8Config):
             return quant_method
         if is_fused_moe_layer(layer):
             if self.expert_dtype == "fp4":
-                scheme_class = get_scheme_class(FP8_METHOD, "ds_w4a8_moe")
-                assert scheme_class is not None, f"No scheme registered for {FP8_METHOD}/ds_w4a8_moe"
+                use_w4a4 = os.environ.get("VLLM_ASCEND_DSV4_MOE_W4A4", "0").lower() in ("1", "true", "yes")
+                scheme_name = "ds_w4a4_moe" if use_w4a4 else "ds_w4a8_moe"
+                if use_w4a4:
+                    logger.info_once("Using W4A4MXFP (ds_w4a4_moe) for DeepSeek V4/V4.1 MoE layers.")
+                scheme_class = get_scheme_class(FP8_METHOD, scheme_name)
+                assert scheme_class is not None, f"No scheme registered for {FP8_METHOD}/{scheme_name}"
             else:
                 raise NotImplementedError
             quant_method = AscendFusedMoEMethod(scheme_class(), layer.moe_config)

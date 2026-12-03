@@ -50,6 +50,7 @@ from .w4a4 import (
     AscendW4A4FlatQuantDynamicLinearMethod,
     AscendW4A4LaosDynamicLinearMethod,
     AscendW4A4MXFP4DynamicFusedMoEMethod,
+    AscendW4A4MXFPDSDynamicFusedMoEMethod,
     AscendW4A4MXFP4DynamicLinearMethod,
     AscendW4A4MXFP4FlatQuantDynamicLinearMethod,
 )
@@ -129,6 +130,7 @@ __all__ = [
     "AscendFAQuantAttentionMethod",
     "AscendW4A4MXFP4DynamicLinearMethod",
     "AscendW4A4MXFP4DynamicFusedMoEMethod",
+    "AscendW4A4MXFPDSDynamicFusedMoEMethod",
     "AscendW4A4MXFP4FlatQuantDynamicLinearMethod",
     "AscendW8A8MXFP8DSDynamicLinearMethod",
     "AscendW4A8MXFPDSDynamicFusedMoEMethod",
